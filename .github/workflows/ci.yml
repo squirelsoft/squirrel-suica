@@ -1,0 +1,113 @@
+# Tailored CI for squirelsoft/squirrel-suica (reader + analyzer).
+# Debug only; no AABs; no signing secrets. applicationIds unchanged.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host:
+    name: make test (sqfelica + Suica + SuicaAnalysis)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential pkg-config make libpcsclite-dev pcscd vsmartcard-vpcd libusb-1.0-0-dev libsdl2-dev libsdl2-ttf-dev
+      - name: Fetch pinned squirrel-core
+        env:
+          CORE_PIN_FILE: squirrel-core.pin
+        run: |
+          set -euo pipefail
+          pin=$(tr -d "[:space:]" < "$CORE_PIN_FILE")
+          git clone --filter=blob:none --no-checkout https://github.com/squirelsoft/squirrel-core.git _core
+          git -C _core sparse-checkout init --cone
+          git -C _core sparse-checkout set libs/sqfelica
+          git -C _core checkout "$pin"
+          mkdir -p libs
+          rm -rf libs/sqfelica
+          cp -a _core/libs/sqfelica libs/sqfelica
+          rm -rf _core
+      - name: Start pcscd with the virtual reader
+        run: |
+          sudo systemctl stop pcscd.socket pcscd.service || true
+          sudo pcscd --disable-polkit
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: make test
+        run: |
+          make -C libs/sqfelica test
+          make -C squirrelsuica test PCSC_TEST_FLAGS=--require
+          make -C squirrelsuica-analysis test
+
+  android-suica:
+    name: Android squirrelsuica
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned squirrel-core
+        env:
+          CORE_PIN_FILE: squirrel-core.pin
+        run: |
+          set -euo pipefail
+          pin=$(tr -d "[:space:]" < "$CORE_PIN_FILE")
+          git clone --filter=blob:none --no-checkout https://github.com/squirelsoft/squirrel-core.git _core
+          git -C _core sparse-checkout init --cone
+          git -C _core sparse-checkout set libs/sqfelica
+          git -C _core checkout "$pin"
+          mkdir -p libs
+          rm -rf libs/sqfelica
+          cp -a _core/libs/sqfelica libs/sqfelica
+          rm -rf _core
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Assemble debug APK and run unit tests
+        working-directory: squirrelsuica/android
+        run: ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest
+
+  android-analysis:
+    name: Android squirrelsuica-analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned squirrel-core
+        env:
+          CORE_PIN_FILE: squirrel-core.pin
+        run: |
+          set -euo pipefail
+          pin=$(tr -d "[:space:]" < "$CORE_PIN_FILE")
+          git clone --filter=blob:none --no-checkout https://github.com/squirelsoft/squirrel-core.git _core
+          git -C _core sparse-checkout init --cone
+          git -C _core sparse-checkout set libs/sqfelica
+          git -C _core checkout "$pin"
+          mkdir -p libs
+          rm -rf libs/sqfelica
+          cp -a _core/libs/sqfelica libs/sqfelica
+          rm -rf _core
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Assemble debug APK and run unit tests
+        working-directory: squirrelsuica-analysis/android
+        run: ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest
